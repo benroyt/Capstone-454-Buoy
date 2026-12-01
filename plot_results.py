@@ -10,6 +10,7 @@ import argparse
 import csv
 import math
 import os
+import re
 
 import matplotlib
 matplotlib.use("Agg")
@@ -18,6 +19,8 @@ import numpy as np
 
 # Colors from the validated categorical palette (slot 1 blue, slot 2 orange) and neutral ink/surface.
 BLUE, ORANGE = "#2a78d6", "#eb6834"
+# Validated categorical order (blue, orange, aqua, yellow, magenta, green, violet, red); color follows the condition.
+SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
 SURFACE, INK, INK2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e3e2de"
 
 plt.rcParams.update({
@@ -68,9 +71,11 @@ def unwrap(seq):
 
 def summarize(run, expected):
     seq = unwrap(run["seq"])
-    unique = np.unique(seq)
+    in_range = seq[(seq >= 0) & (seq < expected)]   # only frames the Uno could actually have sent
+    unique = np.unique(in_range)
     got = len(unique)
-    dup = len(seq) - got
+    dup = len(in_range) - got                       # same sequence number logged more than once
+    stray = len(seq) - len(in_range)                # sequence numbers outside 0..expected-1
     lost = np.setdiff1d(np.arange(expected), unique)
     # longest run of consecutive lost packets
     longest, cur, prev = 0, 0, None
@@ -80,7 +85,7 @@ def summarize(run, expected):
         prev = s
     lo, hi = wilson(got, expected)
     return {"label": run["label"], "expected": expected, "received": got, "bad_crc": run["bad"],
-            "duplicates": dup, "pdr": got / expected, "ci_lo": lo, "ci_hi": hi,
+            "duplicates": dup, "stray": stray, "pdr": got / expected, "ci_lo": lo, "ci_hi": hi,
             "longest_loss_burst": longest, "unique": unique}
 
 
@@ -99,13 +104,13 @@ def main():
     # ---- summary table ----
     with open(os.path.join(args.outdir, "summary.csv"), "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["condition", "sent", "received", "bad_crc", "duplicates", "PDR_%", "CI95_low_%", "CI95_high_%", "longest_loss_burst"])
+        w.writerow(["condition", "sent", "received", "bad_crc", "duplicates", "stray_out_of_range", "PDR_%", "CI95_low_%", "CI95_high_%", "longest_loss_burst"])
         for s in sums:
-            w.writerow([s["label"], s["expected"], s["received"], s["bad_crc"], s["duplicates"],
+            w.writerow([s["label"], s["expected"], s["received"], s["bad_crc"], s["duplicates"], s["stray"],
                         f"{100 * s['pdr']:.1f}", f"{100 * s['ci_lo']:.1f}", f"{100 * s['ci_hi']:.1f}", s["longest_loss_burst"]])
-    print(f"{'condition':<18}{'received':>10}{'PDR %':>8}{'bad CRC':>9}{'worst gap':>11}")
+    print(f"{'condition':<18}{'received':>10}{'PDR %':>8}{'bad CRC':>9}{'dupes':>7}{'stray':>7}{'worst gap':>11}")
     for s in sums:
-        print(f"{s['label']:<18}{s['received']:>6}/{s['expected']:<4}{100 * s['pdr']:>7.1f}{s['bad_crc']:>9}{s['longest_loss_burst']:>11}")
+        print(f"{s['label']:<18}{s['received']:>6}/{s['expected']:<4}{100 * s['pdr']:>7.1f}{s['bad_crc']:>9}{s['duplicates']:>7}{s['stray']:>7}{s['longest_loss_burst']:>11}")
 
     labels = [s["label"] for s in sums]
     x = np.arange(len(sums))
@@ -118,7 +123,7 @@ def main():
     ax.bar(x, pdr, width=0.55, color=BLUE, zorder=3)
     ax.errorbar(x, pdr, yerr=[lo, hi], fmt="none", ecolor=INK2, elinewidth=1.4, capsize=4, zorder=4)
     for xi, v in zip(x, pdr):
-        ax.text(xi, 3, f"{v:.0f}%", ha="center", va="bottom", color="white", fontweight="bold", zorder=5)
+        ax.text(xi, 3, f"{v:.1f}%", ha="center", va="bottom", color="white", fontweight="bold", zorder=5)
     ax.set_xticks(x, labels)
     ax.set_ylim(0, 105)
     ax.set_ylabel("Packets delivered (%)")
@@ -174,6 +179,90 @@ def main():
                  fontsize=13, fontweight="bold")
     fig.tight_layout()
     fig.savefig(os.path.join(args.outdir, "3_packet_spacing.png"), dpi=200)
+    plt.close(fig)
+
+    # ---- 4. Comparison figure: delivery vs distance | delivery over time | loss-burst lengths ----
+    def distance_of(label):
+        m = re.search(r"(\d+(?:\.\d+)?)\s*m\b", label)
+        return float(m.group(1)) if m else None
+
+    dists = [distance_of(l) for l in labels]
+    numeric = all(d is not None for d in dists) and len(set(dists)) == len(dists)
+    colors = [SERIES[i % len(SERIES)] for i in range(len(sums))]
+    WINDOW = 30
+
+    fig, (a1, a2, a3) = plt.subplots(1, 3, figsize=(17, 5.2), gridspec_kw={"width_ratios": [1.1, 1.3, 0.9]})
+
+    # (a) delivery vs distance
+    xs = np.array(dists if numeric else x, dtype=float)
+    order = np.argsort(xs)
+    a1.plot(xs[order], pdr[order], color=INK2, lw=1.5, zorder=2)
+    for i in range(len(sums)):
+        a1.errorbar(xs[i], pdr[i], yerr=[[lo[i]], [hi[i]]], fmt="none", ecolor=INK2, elinewidth=1.2, capsize=3, zorder=3)
+        a1.scatter(xs[i], pdr[i], s=70, color=colors[i], edgecolor=SURFACE, linewidth=2, zorder=4)
+        a1.annotate(f"{pdr[i]:.0f}%", (xs[i], pdr[i]), textcoords="offset points", xytext=(11, 6),
+                    ha="left", color=INK, fontweight="bold", fontsize=10)
+    if numeric:
+        if max(dists) / max(min(dists), 0.1) >= 10:
+            a1.set_xscale("log")
+        a1.set_xticks(sorted(dists), [f"{d:g}" for d in sorted(dists)])
+        a1.minorticks_off()
+        pad = 1.7 if a1.get_xscale() == "log" else 0
+        if pad:
+            a1.set_xlim(min(dists) / 1.4, max(dists) * pad)
+        a1.set_xlabel("Distance between radios (m)")
+    else:
+        a1.set_xticks(x, labels)
+        a1.set_xlabel("Test condition")
+    a1.set_ylim(0, 112)
+    a1.set_ylabel("Packets delivered (%)")
+    a1.set_title("Delivery vs distance")
+    a1.grid(axis="x", visible=False)
+
+    # (b) delivery over the run (rolling window), one line per condition
+    for i, sm in enumerate(sums):
+        got = np.zeros(args.expected)
+        got[sm["unique"]] = 1
+        roll = 100 * np.convolve(got, np.ones(WINDOW) / WINDOW, mode="valid")
+        xr = np.arange(WINDOW, args.expected + 1)
+        a2.plot(xr, roll, color=colors[i], lw=max(1.8, 3.6 - 0.5 * i), label=labels[i], zorder=3 + i)
+    a2.set_ylim(0, 112)
+    a2.set_xlim(WINDOW, args.expected)
+    a2.set_xlabel("Packet number (end of each 30-packet window)")
+    a2.set_ylabel("Delivery in window (%)")
+    a2.set_title("Delivery over time within each run")
+
+    # (c) how long the losses last: count of loss bursts by length
+    bins = [1, 2, 3, 4, 5]   # 5 means "5 or more"
+    width = 0.8 / len(sums)
+    max_count = 1
+    for i, sm in enumerate(sums):
+        lost = np.setdiff1d(np.arange(args.expected), sm["unique"])
+        runs = []                                   # lengths of consecutive-lost stretches
+        if len(lost):
+            splits = np.where(np.diff(lost) != 1)[0] + 1
+            runs = [len(g) for g in np.split(lost, splits)]
+        counts = [sum(1 for r in runs if (r == b if b < 5 else r >= 5)) for b in bins]
+        max_count = max(max_count, max(counts))
+        a3.bar(np.arange(len(bins)) + (i - (len(sums) - 1) / 2) * width, counts, width=width * 0.9,
+               color=colors[i], label=labels[i], zorder=3)
+    a3.set_xticks(np.arange(len(bins)), ["1", "2", "3", "4", "5+"])
+    a3.set_ylim(0, max_count * 1.15 + 1)
+    a3.set_xlabel("Consecutive packets lost in one burst")
+    a3.set_ylabel("Number of bursts")
+    a3.set_title("Loss bursts")
+    a3.grid(axis="x", visible=False)
+    a3.yaxis.get_major_locator().set_params(integer=True)
+
+    handles, hlabels = a2.get_legend_handles_labels()
+    fig.legend(handles, hlabels, loc="lower center", ncol=len(hlabels), frameon=False,
+               bbox_to_anchor=(0.5, 0.04), fontsize=11)
+    fig.suptitle("LoRa link test: comparison across conditions", x=0.01, ha="left", fontsize=15, fontweight="bold")
+    fig.text(0.01, 0.005, f"{args.expected} packets sent per condition; error bars are 95% confidence intervals. "
+             "A condition with no bars in the right panel had no losses. Many short bursts suggest random errors; long bursts suggest fading or dropouts.",
+             color=INK2, fontsize=9)
+    fig.tight_layout(rect=(0, 0.11, 1, 0.94))
+    fig.savefig(os.path.join(args.outdir, "4_comparison.png"), dpi=200)
     plt.close(fig)
 
     print(f"\nPlots and summary.csv saved in {args.outdir}/")

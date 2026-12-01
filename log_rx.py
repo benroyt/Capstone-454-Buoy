@@ -6,6 +6,7 @@ Usage (replay):  python log_rx.py --replay capture.bin --size 15 --label test --
 
 Frame format: [0xA5][seq hi][seq lo][pad x (size-4)][crc8].  --size is the total frame length.
 Stop a live run with Ctrl+C (or use --duration seconds). One CSV row per good frame (seq=-1 marks a corrupted frame).
+python log_rx.py --port COM5 --size 15 --label 1m --out results/1m.csv
 """
 import argparse
 import csv

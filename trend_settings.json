@@ -1,0 +1,49 @@
+{
+  "_note": "Settings for trends.py. Numbers are PLACEHOLDERS: tune them with real Clay Lake data. TREND_ALGORITHM.md explains every field.",
+
+  "min_recent_readings": 3,
+  "min_baseline_readings": 5,
+  "min_readings_per_day": 12,
+  "min_baseline_days": 3,
+  "min_baseline_coverage": 0.5,
+  "sigma_multiplier": 3.0,
+
+  "comparisons": {
+    "day":  {"label": "last day vs previous week",   "recent_days": 1, "baseline_days": 7},
+    "week": {"label": "last week vs previous month", "recent_days": 7, "baseline_days": 28}
+  },
+
+  "sensors": {
+    "water_C": {
+      "label": "Water temp",
+      "unit": "°C",
+      "direction": "up",
+      "risk_note": "warmer water speeds up mercury methylation",
+      "min_change":      {"day": 0.5, "week": 1.0},
+      "fallback_change": {"day": 1.5, "week": 3.0},
+      "risk_level": {"value": 15.0, "side": "above", "window_hours": 24, "fraction": 0.5,
+                     "min_readings": 12, "retest_days": 14},
+      "valid_range": [-2.0, 40.0],
+      "spike_limit": 2.0,
+      "spike_max_gap_hours": 3,
+      "stuck_readings": 48
+    },
+    "pH": {
+      "label": "pH",
+      "unit": "",
+      "direction": "both",
+      "risk_direction": "down",
+      "risk_note": "more acidic water favours mercury methylation",
+      "min_change":      {"day": 0.10, "week": 0.15},
+      "fallback_change": {"day": 0.20, "week": 0.30},
+      "risk_level": {"value": 6.5, "side": "below", "window_hours": 24, "fraction": 0.5,
+                     "min_readings": 12, "retest_days": 14},
+      "valid_range": [2.0, 12.0],
+      "spike_limit": 0.5,
+      "spike_max_gap_hours": 3,
+      "stuck_readings": 48,
+      "reset_on_calibration": true,
+      "calibration_reminder_days": 30
+    }
+  }
+}
